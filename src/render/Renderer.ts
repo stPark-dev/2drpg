@@ -28,6 +28,11 @@ export interface TextOpts {
   size?: number;
   alpha?: number;
   layer?: DrawLayer;
+  fontFamily?: string;
+  fontWeight?: 'normal' | 'bold' | 'lighter' | '500' | '600' | '700';
+  wordWrapWidth?: number;
+  lineHeight?: number;
+  /** 측정된 실제 크기를 반환 받고 싶으면 콜백 (optional) */
 }
 
 export interface SpriteOpts {

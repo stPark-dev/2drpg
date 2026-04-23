@@ -1,4 +1,3 @@
-import type { CollisionGrid } from '../world/CollisionGrid';
 import type { Renderer } from '../render/Renderer';
 import {
   SpriteAnimation,
@@ -46,6 +45,8 @@ export abstract class Actor {
   private moveElapsedMs = 0;
   protected facing: Facing;
   protected walking = false;
+  /** 이번 update에서 한 타일 이동을 완료했을 때의 도착 타일 (아니면 null). 외부에서 consume. */
+  private justArrivedAt: { x: number; y: number } | null = null;
 
   constructor(cfg: ActorConfig) {
     this.cfg = cfg;
@@ -100,7 +101,15 @@ export abstract class Actor {
     };
   }
 
-  update(dtSec: number, grid: CollisionGrid): void {
+  /** 이번 update에서 새 타일에 도착했으면 그 좌표를 반환 (한 번 consume 후 null). */
+  consumeJustArrived(): { x: number; y: number } | null {
+    const v = this.justArrivedAt;
+    this.justArrivedAt = null;
+    return v;
+  }
+
+  update(dtSec: number, isPassable: (tx: number, ty: number) => boolean): void {
+    this.justArrivedAt = null;
     if (this.moving) {
       this.moveElapsedMs += dtSec * 1000;
       const dur = this.cfg.moveDurationMs ?? 200;
@@ -109,6 +118,7 @@ export abstract class Actor {
         this.moveElapsedMs = 0;
         this.fromTileX = this.tileX;
         this.fromTileY = this.tileY;
+        this.justArrivedAt = { x: this.tileX, y: this.tileY };
       }
     }
 
@@ -118,7 +128,7 @@ export abstract class Actor {
         this.facing = intent.facing;
         const nx = this.tileX + intent.dx;
         const ny = this.tileY + intent.dy;
-        if (grid.isPassable(nx, ny)) {
+        if (isPassable(nx, ny)) {
           this.fromTileX = this.tileX;
           this.fromTileY = this.tileY;
           this.tileX = nx;

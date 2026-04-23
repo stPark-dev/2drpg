@@ -226,6 +226,16 @@ export class PixiRenderer implements Renderer {
     const style = t.style as TextStyle;
     style.fill = opts.color ?? 0xffffff;
     style.fontSize = opts.size ?? 10;
+    style.fontFamily = opts.fontFamily ?? 'ui-monospace, SFMono-Regular, Menlo, monospace';
+    style.fontWeight = opts.fontWeight ?? 'normal';
+    if (opts.wordWrapWidth) {
+      style.wordWrap = true;
+      style.wordWrapWidth = opts.wordWrapWidth;
+      style.breakWords = true;
+    } else {
+      style.wordWrap = false;
+    }
+    if (opts.lineHeight !== undefined) style.lineHeight = opts.lineHeight;
     t.alpha = opts.alpha ?? 1;
     t.visible = true;
   }

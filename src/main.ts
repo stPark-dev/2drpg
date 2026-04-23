@@ -4,6 +4,7 @@ import { PixiRenderer } from './render/PixiRenderer';
 import { InputManager } from './input/InputManager';
 import { FieldScene } from './scenes/FieldScene';
 import { gameBus } from './core/EventBus';
+import { WorldState } from './event/WorldState';
 import { BASE_HEIGHT, BASE_WIDTH } from './constants';
 
 async function main(): Promise<void> {
@@ -16,7 +17,8 @@ async function main(): Promise<void> {
   const input = new InputManager();
   input.attach(window);
 
-  const scenes = new SceneManager({ renderer, input });
+  const world = new WorldState();
+  const scenes = new SceneManager(renderer, input, world);
   await scenes.push(new FieldScene());
 
   const loop = new GameLoop({

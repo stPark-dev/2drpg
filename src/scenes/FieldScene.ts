@@ -6,12 +6,18 @@ import type { Renderer } from '../render/Renderer';
 import { CollisionGrid } from '../world/CollisionGrid';
 import { TileMapLoader } from '../world/TileMapLoader';
 import { pixelHeight, pixelWidth, type TileLayer, type TileMap } from '../world/TileMap';
-import { sampleMapJson, sampleMapTileOverrides } from '../data/maps/sample';
+import {
+  sampleMapJson,
+  sampleMapTileOverrides,
+  sampleNpcEvents,
+  sampleTriggers,
+  type TriggerData,
+} from '../data/maps/sample';
 import { Player } from '../entities/Player';
 import { NPC } from '../entities/NPC';
 import type { Actor } from '../entities/Actor';
+import { EventScene } from './EventScene';
 
-/** slice-sprite가 생성하는 manifest.json 형태 (필요한 필드만). */
 interface SpriteManifest {
   image: string;
   frameWidth: number;
@@ -27,19 +33,24 @@ async function loadSpriteManifest(url: string): Promise<SpriteManifest> {
   return (await res.json()) as SpriteManifest;
 }
 
-// 화면에 그릴 캐릭터 높이 (px). 프레임 aspect 유지하여 폭 자동 계산.
 const DRAW_HEIGHT = 110;
+
+const FACING_DELTA: Record<Facing, [number, number]> = {
+  up: [0, -1],
+  down: [0, 1],
+  left: [-1, 0],
+  right: [1, 0],
+};
 
 function asFacing(v: unknown): Facing | undefined {
   return v === 'down' || v === 'up' || v === 'left' || v === 'right' ? v : undefined;
 }
 
 /**
- * Phase 2 데모 Scene.
- * - 샘플 타일맵 로드 → 뷰포트 컬링 렌더링
- * - 플레이어(man): 4방향 그리드 락 이동, 벽 충돌
- * - NPC(woman): 정지 상태로 배치
- * - 카메라: 플레이어 추적, 맵 경계 clamp
+ * Phase 4 데모 Scene.
+ * - 타일맵/카메라 (Phase 2)
+ * - 그리드 이동 + Actor-Actor 충돌 (Phase 3)
+ * - NPC onInteract / 트리거 onEnter / 트리거 onInteract → EventScene push (Phase 4)
  */
 export class FieldScene extends Scene {
   private map!: TileMap;
@@ -47,11 +58,17 @@ export class FieldScene extends Scene {
   private camera!: Camera;
   private player!: Player;
   private readonly npcs: NPC[] = [];
+  private triggers: TriggerData[] = [];
+  private pendingNpc: NPC | null = null;
+  private initialLoadDone = false;
+
+  getClearColor(): number {
+    return 0x101018;
+  }
 
   async onEnter(ctx: SceneContext): Promise<void> {
     const { renderer, input } = ctx;
 
-    // 전처리된 normalized sheet + manifest 로드 (캐릭터별로 frame 크기 다름)
     const [manManifest, womanManifest] = await Promise.all([
       loadSpriteManifest('/assets/sprites/man/manifest.json'),
       loadSpriteManifest('/assets/sprites/woman/manifest.json'),
@@ -63,11 +80,11 @@ export class FieldScene extends Scene {
     this.grid = new CollisionGrid(this.map);
     this.camera = new Camera(BASE_WIDTH, BASE_HEIGHT);
     this.camera.setBounds(0, 0, pixelWidth(this.map), pixelHeight(this.map));
+    this.triggers = sampleTriggers.map((t) => ({ ...t }));
 
     const manAnims = buildCharacterAnimations(manManifest.frameWidth, manManifest.frameHeight);
     const womanAnims = buildCharacterAnimations(womanManifest.frameWidth, womanManifest.frameHeight);
 
-    // aspect 유지하며 목표 높이 기준 draw 크기 계산
     const drawOf = (m: SpriteManifest): { drawW: number; drawH: number } => ({
       drawH: DRAW_HEIGHT,
       drawW: Math.round((m.frameWidth / m.frameHeight) * DRAW_HEIGHT),
@@ -75,9 +92,7 @@ export class FieldScene extends Scene {
     const manDraw = drawOf(manManifest);
     const womanDraw = drawOf(womanManifest);
 
-    const spawn = this.map.objects.find(
-      (o) => o.type === 'spawn' && o.name === 'player_spawn',
-    );
+    const spawn = this.map.objects.find((o) => o.type === 'spawn' && o.name === 'player_spawn');
     if (!spawn) throw new Error('player_spawn 객체가 맵에 없습니다');
 
     const spawnTX = Math.floor(spawn.x / this.map.tileWidth);
@@ -105,6 +120,7 @@ export class FieldScene extends Scene {
       const d = spriteId === 'man' ? manDraw : womanDraw;
       const tx = Math.floor(obj.x / this.map.tileWidth);
       const ty = Math.floor(obj.y / this.map.tileHeight);
+      const npcKey = obj.name;
       this.npcs.push(
         new NPC({
           textureId: spriteId,
@@ -118,6 +134,11 @@ export class FieldScene extends Scene {
           facing: asFacing(obj.properties['facing']) ?? 'down',
           tileSize: this.map.tileWidth,
           behavior: { kind: 'stationary' },
+          name:
+            typeof obj.properties['displayName'] === 'string'
+              ? (obj.properties['displayName'] as string)
+              : npcKey,
+          onInteract: sampleNpcEvents[npcKey],
         }),
       );
     }
@@ -125,17 +146,123 @@ export class FieldScene extends Scene {
 
   onExit(): void {}
 
-  update(dtSec: number, _ctx: SceneContext): void {
-    this.player.update(dtSec, this.grid);
-    for (const npc of this.npcs) npc.update(dtSec, this.grid);
+  onResume(): void {
+    if (this.pendingNpc) {
+      this.pendingNpc.releaseFacing();
+      this.pendingNpc = null;
+    }
+  }
+
+  update(dtSec: number, ctx: SceneContext): void {
+    if (!this.initialLoadDone) {
+      this.initialLoadDone = true;
+      // Phase 4: onLoad 트리거는 현재 없음 (필요 시 여기서 첫 트리거 검사)
+    }
+
+    const actors: Actor[] = [this.player, ...this.npcs];
+    const isPassableFor = (self: Actor) => (tx: number, ty: number): boolean => {
+      if (!this.grid.isPassable(tx, ty)) return false;
+      for (const a of actors) {
+        if (a === self) continue;
+        const t = a.getTile();
+        if (t.x === tx && t.y === ty) return false;
+      }
+      return true;
+    };
+
+    this.player.update(dtSec, isPassableFor(this.player));
+    for (const npc of this.npcs) npc.update(dtSec, isPassableFor(npc));
 
     const foot = this.player.getWorldFoot();
     this.camera.centerOn(foot.x, foot.y);
+
+    // 플레이어가 이번 프레임에 한 타일 이동을 완료 → onEnter 트리거
+    const arrived = this.player.consumeJustArrived();
+    if (arrived) {
+      const trig = this.findOnEnterTrigger(arrived.x, arrived.y);
+      if (trig) {
+        this.fireTrigger(ctx, trig);
+        return;
+      }
+    }
+
+    // confirm → onInteract 트리거
+    if (!this.player.isMoving() && ctx.input.wasPressed('confirm')) {
+      const target = this.findInteractTarget();
+      if (target) {
+        if (target.kind === 'npc') this.startNpcEvent(ctx, target.npc);
+        else this.startTriggerEvent(ctx, target.trigger);
+      }
+    }
+  }
+
+  private findOnEnterTrigger(tx: number, ty: number): TriggerData | null {
+    for (const t of this.triggers) {
+      if (t.onEnter && t.tileX === tx && t.tileY === ty) return t;
+    }
+    return null;
+  }
+
+  private findInteractTarget():
+    | { kind: 'npc'; npc: NPC }
+    | { kind: 'trigger'; trigger: TriggerData }
+    | null {
+    const { x: px, y: py } = this.player.getTile();
+    const [dx, dy] = FACING_DELTA[this.player.getFacing()];
+    const tx = px + dx;
+    const ty = py + dy;
+    for (const npc of this.npcs) {
+      const t = npc.getTile();
+      if (t.x === tx && t.y === ty && npc.onInteract) return { kind: 'npc', npc };
+    }
+    for (const t of this.triggers) {
+      if (t.onInteract && t.tileX === tx && t.tileY === ty) return { kind: 'trigger', trigger: t };
+    }
+    return null;
+  }
+
+  private startNpcEvent(ctx: SceneContext, npc: NPC): void {
+    if (!npc.onInteract) return;
+    const p = this.player.getTile();
+    npc.faceTowardTile(p.x, p.y);
+    this.pendingNpc = npc;
+    this.pushEventScene(ctx, npc.onInteract);
+  }
+
+  private startTriggerEvent(ctx: SceneContext, trigger: TriggerData): void {
+    if (!trigger.onInteract) return;
+    this.pushEventScene(ctx, trigger.onInteract, trigger);
+  }
+
+  private fireTrigger(ctx: SceneContext, trigger: TriggerData): void {
+    if (!trigger.onEnter) return;
+    this.pushEventScene(ctx, trigger.onEnter, trigger);
+  }
+
+  private pushEventScene(
+    ctx: SceneContext,
+    script: TriggerData['onEnter'],
+    firedTrigger?: TriggerData,
+  ): void {
+    if (!script) return;
+    void ctx.scenes.push(
+      new EventScene({
+        script,
+        setActorFacing: (name, facing) => {
+          const a = this.npcs.find((n) => n.name === name);
+          a?.setFacing(facing);
+        },
+        onEnd: () => {
+          if (firedTrigger?.removeAfterFire) {
+            this.triggers = this.triggers.filter((t) => t !== firedTrigger);
+          }
+        },
+      }),
+    );
   }
 
   render(ctx: SceneContext): void {
-    const { renderer, input } = ctx;
-    renderer.beginFrame(0x101018);
+    const { renderer, input, world } = ctx;
     renderer.setCamera(this.camera.x, this.camera.y);
 
     for (const layer of this.map.layers) {
@@ -143,13 +270,23 @@ export class FieldScene extends Scene {
       this.renderTileLayer(renderer, layer);
     }
 
-    // y-기반 깊이 정렬 — 뒤에 있는 캐릭터를 먼저 그려서 앞사람이 위에 오도록
+    // 트리거를 시각화 (onEnter = 옅은 노랑 발광, onInteract = 옅은 하늘)
+    for (const t of this.triggers) {
+      const tw = this.map.tileWidth;
+      const th = this.map.tileHeight;
+      if (t.onEnter) {
+        renderer.drawRect(t.tileX * tw + 4, t.tileY * th + 4, tw - 8, th - 8, 0xffd24a, { alpha: 0.35 });
+      }
+    }
+
     const actors: Actor[] = [this.player, ...this.npcs];
     actors.sort((a, b) => a.getWorldFoot().y - b.getWorldFoot().y);
     for (const a of actors) a.render(renderer);
 
-    // UI 오버레이 (카메라 영향 없음)
-    renderer.drawText('Phase 2 · 타일맵 & 4방향 이동', 12, 12, { color: 0xffffff, size: 20 });
+    renderer.drawText('Phase 4 · 이벤트 / 문·열쇠 데모', 12, 12, {
+      color: 0xffffff,
+      size: 20,
+    });
 
     const tile = this.player.getTile();
     const parts: Array<[string, boolean]> = [
@@ -159,30 +296,26 @@ export class FieldScene extends Scene {
       ['→', input.isDown('right')],
     ];
     const keys = parts.map(([l, on]) => (on ? `[${l}]` : ` ${l} `)).join('');
+    const hasKey = world.getFlag('hasKey');
+    const doorOpen = world.getFlag('doorOpen');
     renderer.drawText(
-      `tile ${tile.x},${tile.y}  face ${this.player.getFacing()}  ${keys}`,
+      `tile ${tile.x},${tile.y}  face ${this.player.getFacing()}  ${keys}   hasKey:${hasKey ? '✓' : '✗'}  doorOpen:${doorOpen ? '✓' : '✗'}   Z=상호작용`,
       12,
       BASE_HEIGHT - 28,
       { color: 0xffff88, size: 16 },
     );
 
     if (input.isComposing()) {
-      renderer.drawText(
-        '⚠ IME 조합 중 — 한/영 키로 영문 모드로 전환하세요',
-        12,
-        BASE_HEIGHT - 52,
-        { color: 0xff8855, size: 14 },
-      );
+      renderer.drawText('⚠ IME 조합 중 — 한/영 키로 영문 모드', 12, BASE_HEIGHT - 52, {
+        color: 0xff8855,
+        size: 14,
+      });
     }
-
-    renderer.endFrame();
   }
 
   private renderTileLayer(renderer: Renderer, layer: TileLayer): void {
     const tw = this.map.tileWidth;
     const th = this.map.tileHeight;
-
-    // 뷰포트 컬링
     const minTX = Math.max(0, Math.floor(this.camera.x / tw));
     const minTY = Math.max(0, Math.floor(this.camera.y / th));
     const maxTX = Math.min(

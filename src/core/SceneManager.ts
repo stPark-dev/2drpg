@@ -1,11 +1,25 @@
-import type { Scene, SceneContext } from './Scene';
+import type { Renderer } from '../render/Renderer';
+import type { InputState } from '../input/InputManager';
+import type { WorldState } from '../event/WorldState';
+import { Scene, type SceneContext } from './Scene';
 
+/**
+ * Scene 스택 관리자. 동작 규칙:
+ *  - update는 topmost scene에만 호출 (하단 scenes freeze).
+ *  - render는 스택 bottom-up 순으로 전체 호출 (하단 scene이 배경, 상단이 overlay).
+ *  - beginFrame은 bottom scene의 getClearColor를 사용하여 한 번만 호출.
+ */
 export class SceneManager {
   private readonly stack: Scene[] = [];
   private readonly ctx: SceneContext;
 
-  constructor(ctx: SceneContext) {
-    this.ctx = ctx;
+  constructor(renderer: Renderer, input: InputState, world: WorldState) {
+    this.ctx = {
+      renderer,
+      input,
+      scenes: this,
+      world,
+    };
   }
 
   get current(): Scene | undefined {
@@ -40,6 +54,11 @@ export class SceneManager {
   }
 
   render(): void {
-    this.current?.render(this.ctx);
+    if (this.stack.length === 0) return;
+    const bottom = this.stack[0]!;
+    const clearColor = bottom.getClearColor();
+    this.ctx.renderer.beginFrame(clearColor);
+    for (const s of this.stack) s.render(this.ctx);
+    this.ctx.renderer.endFrame();
   }
 }
