@@ -1,0 +1,25 @@
+{
+  "name": "2drpg-engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "웹 기반 2D RPG 엔진 (Chrono Trigger / RPG Maker 스타일)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "sprite:slice": "node scripts/slice-sprite.mjs"
+  },
+  "dependencies": {
+    "pixi.js": "^8.6.6"
+  },
+  "devDependencies": {
+    "sharp": "^0.34.5",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5",
+    "vitest": "^2.1.8"
+  }
+}
