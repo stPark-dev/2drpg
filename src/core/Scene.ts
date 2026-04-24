@@ -33,4 +33,9 @@ export abstract class Scene {
   getClearColor(): number | undefined {
     return undefined;
   }
+
+  /** true를 반환하면 자기보다 아래 있는 scene들은 렌더되지 않음 (불투명 overlay). 기본 false. */
+  isOpaque(): boolean {
+    return false;
+  }
 }

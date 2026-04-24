@@ -108,6 +108,23 @@ export abstract class Actor {
     return v;
   }
 
+  /** 이동 취소 후 즉시 타일 이동 (세이브 복원/이벤트 순간이동용). */
+  teleport(tx: number, ty: number): void {
+    this.tileX = tx;
+    this.tileY = ty;
+    this.fromTileX = tx;
+    this.fromTileY = ty;
+    this.moving = false;
+    this.moveElapsedMs = 0;
+    this.walking = false;
+    this.justArrivedAt = null;
+  }
+
+  /** facing 강제 설정 (이동 중에도 덮어씀). */
+  setFacing(f: Facing): void {
+    this.facing = f;
+  }
+
   update(dtSec: number, isPassable: (tx: number, ty: number) => boolean): void {
     this.justArrivedAt = null;
     if (this.moving) {

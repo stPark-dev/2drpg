@@ -1,20 +1,19 @@
 export type DrawLayer = 'world' | 'ui';
 
 /**
- * 로드 옵션. chromaKey가 주어지면 해당 색 근처 픽셀을 투명 처리한다.
- * 알파가 없는 PNG(예: AI 생성 에셋)에서 배경색을 제거할 때 유용.
+ * 로드 옵션.
+ *  chromaKey : 주어진 색 근처 픽셀을 투명화 (알파 없는 PNG용)
+ *  scaleMode : 'linear'(부드러움, 기본) | 'nearest'(픽셀아트 선명)
  */
 export interface LoadTextureOpts {
   chromaKey?: {
-    /** 투명 처리할 기준 색(RGB, 0..255). */
     r: number;
     g: number;
     b: number;
-    /** 각 채널 허용 오차. 기본 16. */
     tolerance?: number;
-    /** 이 거리 이상이면 원래 알파 유지, 미만이면 완전 투명. 기본은 tolerance 값. */
     edgeRamp?: number;
   };
+  scaleMode?: 'linear' | 'nearest';
 }
 
 

@@ -110,6 +110,29 @@ export interface CharacterAnimationSet {
 }
 
 /**
+ * cols×rows 플랫 시트에서 한 방향 순차 프레임을 loop 재생하는 clip을 만든다.
+ * 슬라임/몬스터 idle 같은 "한 줄짜리" 애니에 쓰기 편함.
+ */
+export function buildFlatLoopClip(
+  frameW: number,
+  frameH: number,
+  cols: number,
+  rows: number,
+  frameDurationMs: number,
+  maxFrames?: number,
+): AnimationClip {
+  const total = cols * rows;
+  const limit = maxFrames !== undefined ? Math.min(total, maxFrames) : total;
+  const frames: AnimationFrame[] = [];
+  for (let i = 0; i < limit; i++) {
+    const c = i % cols;
+    const r = Math.floor(i / cols);
+    frames.push(frame(c, r, frameW, frameH, frameDurationMs));
+  }
+  return { frames, loop: true };
+}
+
+/**
  * 3×4 캐릭터 시트에서 idle/walk × 4방향 애니메이션 세트를 만든다.
  * walk 사이클은 [left-step, idle, right-step, idle] (RPG Maker 관례).
  */

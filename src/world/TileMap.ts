@@ -25,10 +25,17 @@ export interface MapObject {
 
 export interface TileDef {
   readonly gid: TileGid;
-  /** 색 사각형 렌더용 (Phase 2 플레이스홀더 타일). */
+  /** 색 사각형 렌더용 (타일셋 이미지가 없거나 fallback). */
   readonly color: number;
   readonly passable: boolean;
   readonly name?: string;
+  /**
+   * 타일셋 이미지에서 이 타일이 차지하는 소스 사각형(px).
+   * tilesetId와 함께 주어지면 FieldScene에서 drawSprite로 렌더한다.
+   */
+  readonly src?: { x: number; y: number; w: number; h: number };
+  /** 어느 타일셋(Renderer textureId)을 써야 하는지. */
+  readonly tilesetId?: string;
 }
 
 export interface TileMap {

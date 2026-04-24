@@ -13,55 +13,66 @@ const DOOR = 5;
 
 function buildData(): number[] {
   const data = new Array<number>(W * H).fill(GRASS);
+  const set = (x: number, y: number, gid: number): void => {
+    if (x < 0 || y < 0 || x >= W || y >= H) return;
+    data[y * W + x] = gid;
+  };
 
+  // 맵 가장자리는 바위 벽 (TREE gid = 어두운 동굴 바위)
   for (let x = 0; x < W; x++) {
-    data[x] = TREE;
-    data[(H - 1) * W + x] = TREE;
+    set(x, 0, TREE);
+    set(x, H - 1, TREE);
   }
   for (let y = 0; y < H; y++) {
-    data[y * W] = TREE;
-    data[y * W + (W - 1)] = TREE;
+    set(0, y, TREE);
+    set(W - 1, y, TREE);
   }
 
-  // 좌상단 연못
-  for (let dy = 0; dy < 3; dy++) {
-    for (let dx = 0; dx < 5; dx++) {
-      data[(3 + dy) * W + (3 + dx)] = WATER;
+  // 좌상단 호수 (물)
+  for (let dy = 0; dy < 4; dy++) {
+    for (let dx = 0; dx < 6; dx++) {
+      set(3 + dx, 2 + dy, WATER);
     }
   }
 
-  // 가로 돌길 y=12
-  for (let x = 2; x < W - 2; x++) {
-    data[12 * W + x] = PATH;
-  }
+  // 가로 돌길 y=12 (사막 통로)
+  for (let x = 2; x < W - 2; x++) set(x, 12, PATH);
   // 세로 돌길 x=16
-  for (let y = 6; y < 18; y++) {
-    data[y * W + 16] = PATH;
-  }
+  for (let y = 2; y < H - 2; y++) set(16, y, PATH);
 
-  // 문이 박힌 작은 건물 (플레이어 spawn(8,14) 왼쪽). 문 앞에서 상호작용 테스트.
-  // (5,13)/(5,14)/(5,15) = 벽(트리), (6,13) = 벽, (6,15) = 벽, (6,14) = 문
-  data[13 * W + 5] = TREE;
-  data[14 * W + 5] = TREE;
-  data[15 * W + 5] = TREE;
-  data[13 * W + 6] = TREE;
-  data[15 * W + 6] = TREE;
-  data[14 * W + 6] = DOOR;
-
-  // 흩어진 나무
-  const scatter: Array<[number, number]> = [
-    [10, 6],
-    [22, 6],
-    [10, 8],
-    [22, 8],
-    [12, 18],
-    [20, 18],
-    [25, 3],
-    [26, 4],
-    [6, 20],
-    [7, 20],
+  // 남서쪽 숲 (바위 군집)
+  const forestSW: Array<[number, number]> = [
+    [3, 18], [4, 18], [5, 18],
+    [3, 19], [5, 19],
+    [3, 20], [4, 20], [5, 20],
+    [7, 19], [7, 20],
+    [9, 21],
   ];
-  for (const [x, y] of scatter) data[y * W + x] = TREE;
+  for (const [x, y] of forestSW) set(x, y, TREE);
+
+  // 북동쪽 숲
+  const forestNE: Array<[number, number]> = [
+    [22, 3], [24, 3], [26, 3], [28, 3],
+    [23, 4], [25, 4], [27, 4],
+    [22, 5], [24, 5], [26, 5],
+    [28, 6], [29, 6],
+  ];
+  for (const [x, y] of forestNE) set(x, y, TREE);
+
+  // 문이 박힌 작은 건물 (플레이어 spawn(8,14) 왼쪽)
+  set(5, 13, TREE);
+  set(5, 14, TREE);
+  set(5, 15, TREE);
+  set(6, 13, TREE);
+  set(6, 15, TREE);
+  set(6, 14, DOOR);
+
+  // 교차로 주변 모래 광장 (PATH로 확장)
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      set(16 + dx, 12 + dy, PATH);
+    }
+  }
 
   return data;
 }
@@ -149,12 +160,54 @@ export const sampleMapJson: TiledMapJson = {
   ],
 };
 
+// tile.png 는 32×32 타일셋. 우리 맵 TS=48 로 확대 렌더된다.
+const TILE_SRC = 32;
+const src = (col: number, row: number) => ({
+  x: col * TILE_SRC,
+  y: row * TILE_SRC,
+  w: TILE_SRC,
+  h: TILE_SRC,
+});
+
+export const TERRAIN_TILESET_ID = 'terrain';
+export const TERRAIN_TILESET_URL = '/assets/tilesets/tile.png';
+
 export const sampleMapTileOverrides: TileDefOverrides = {
-  [GRASS]: { color: 0x4a7a3a, passable: true, name: 'grass' },
-  [PATH]: { color: 0xc2a878, passable: true, name: 'path' },
-  [WATER]: { color: 0x4a6fa5, passable: false, name: 'water' },
-  [TREE]: { color: 0x2d5a27, passable: false, name: 'tree' },
-  [DOOR]: { color: 0x8b4a2b, passable: false, name: 'door' },
+  [GRASS]: {
+    color: 0x4a7a3a,
+    passable: true,
+    name: 'grass',
+    tilesetId: TERRAIN_TILESET_ID,
+    src: src(7, 22),
+  },
+  [PATH]: {
+    color: 0xc2a878,
+    passable: true,
+    name: 'path',
+    tilesetId: TERRAIN_TILESET_ID,
+    src: src(9, 22),
+  },
+  [WATER]: {
+    color: 0x4a6fa5,
+    passable: false,
+    name: 'water',
+    tilesetId: TERRAIN_TILESET_ID,
+    src: src(4, 14),
+  },
+  [TREE]: {
+    color: 0x5a3c22,
+    passable: false,
+    name: 'tree',
+    tilesetId: TERRAIN_TILESET_ID,
+    src: src(25, 2),
+  },
+  [DOOR]: {
+    color: 0x7a7a84,
+    passable: false,
+    name: 'door',
+    tilesetId: TERRAIN_TILESET_ID,
+    src: src(25, 25),
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -287,6 +340,19 @@ export const sampleTriggers: TriggerData[] = [
           { type: 'setFlag', key: 'hasKey' },
         ],
       },
+    ],
+    removeAfterFire: true,
+  },
+  {
+    id: 'encounter_slimes',
+    tileX: 16,
+    tileY: 15,
+    onEnter: [
+      { type: 'showText', text: '풀숲에서 슬라임이 튀어나왔다!' },
+      { type: 'playSfx', id: 'battle_start' },
+      { type: 'fadeOut', ms: 350 },
+      { type: 'wait', ms: 200 },
+      { type: 'startBattle', troopId: 'slime_pair', canEscape: true },
     ],
     removeAfterFire: true,
   },

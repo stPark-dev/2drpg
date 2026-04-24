@@ -55,10 +55,20 @@ export class SceneManager {
 
   render(): void {
     if (this.stack.length === 0) return;
-    const bottom = this.stack[0]!;
-    const clearColor = bottom.getClearColor();
+    // 맨 위부터 opaque scene을 찾아 그 지점부터만 렌더
+    let startIdx = 0;
+    for (let i = this.stack.length - 1; i >= 0; i--) {
+      if (this.stack[i]!.isOpaque()) {
+        startIdx = i;
+        break;
+      }
+    }
+    const bottomVisible = this.stack[startIdx]!;
+    const clearColor = bottomVisible.getClearColor();
     this.ctx.renderer.beginFrame(clearColor);
-    for (const s of this.stack) s.render(this.ctx);
+    for (let i = startIdx; i < this.stack.length; i++) {
+      this.stack[i]!.render(this.ctx);
+    }
     this.ctx.renderer.endFrame();
   }
 }

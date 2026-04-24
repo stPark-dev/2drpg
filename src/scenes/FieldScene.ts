@@ -7,6 +7,8 @@ import { CollisionGrid } from '../world/CollisionGrid';
 import { TileMapLoader } from '../world/TileMapLoader';
 import { pixelHeight, pixelWidth, type TileLayer, type TileMap } from '../world/TileMap';
 import {
+  TERRAIN_TILESET_ID,
+  TERRAIN_TILESET_URL,
   sampleMapJson,
   sampleMapTileOverrides,
   sampleNpcEvents,
@@ -17,6 +19,22 @@ import { Player } from '../entities/Player';
 import { NPC } from '../entities/NPC';
 import type { Actor } from '../entities/Actor';
 import { EventScene } from './EventScene';
+import { BattleScene } from './BattleScene';
+import { troops } from '../data/troops';
+import type { BattleResult } from '../battle/BattleEngine';
+import { MenuScene } from './MenuScene';
+import {
+  applyBattleResult,
+  applyCurrentStats,
+  createDefaultParty,
+  partyToTemplates,
+  restoreParty,
+  type PartyState,
+} from '../party/Party';
+import { SaveService, type SaveFile, type SaveLocation } from '../save/SaveService';
+
+/** sample 맵의 식별자 (Phase 6 세이브 포맷). */
+const SAMPLE_MAP_ID = 'sample';
 
 interface SpriteManifest {
   image: string;
@@ -61,12 +79,19 @@ export class FieldScene extends Scene {
   private triggers: TriggerData[] = [];
   private pendingNpc: NPC | null = null;
   private initialLoadDone = false;
+  private pendingBattle: { troopId: string; canEscape: boolean } | null = null;
+  private lastBattleResult: BattleResult | null = null;
+  /** 파티 런타임 상태. 전투·세이브의 권위 소스. */
+  private party: PartyState = createDefaultParty();
+  /** 메뉴에서 불러오기 → 이 슬롯을 onResume에서 적용. */
+  private pendingLoadSlot: number | null = null;
 
   getClearColor(): number {
     return 0x101018;
   }
 
   async onEnter(ctx: SceneContext): Promise<void> {
+    this.sceneCtx = ctx;
     const { renderer, input } = ctx;
 
     const [manManifest, womanManifest] = await Promise.all([
@@ -74,6 +99,7 @@ export class FieldScene extends Scene {
       loadSpriteManifest('/assets/sprites/woman/manifest.json'),
       renderer.loadTexture('man', '/assets/sprites/man/sheet.png'),
       renderer.loadTexture('woman', '/assets/sprites/woman/sheet.png'),
+      renderer.loadTexture(TERRAIN_TILESET_ID, TERRAIN_TILESET_URL, { scaleMode: 'nearest' }),
     ]);
 
     this.map = TileMapLoader.parse(sampleMapJson, sampleMapTileOverrides);
@@ -151,6 +177,64 @@ export class FieldScene extends Scene {
       this.pendingNpc.releaseFacing();
       this.pendingNpc = null;
     }
+    // 메뉴에서 '불러오기'가 선택된 경우
+    if (this.pendingLoadSlot !== null) {
+      const slot = this.pendingLoadSlot;
+      this.pendingLoadSlot = null;
+      const file = SaveService.load(slot);
+      if (file) this.applySaveFile(file);
+      return;
+    }
+    // EventScene이 startBattle을 요청했으면 여기서 BattleScene push
+    if (this.pendingBattle) {
+      const req = this.pendingBattle;
+      this.pendingBattle = null;
+      this.startBattle(req.troopId, req.canEscape);
+      return;
+    }
+    // 전투 직후 복귀 → 결과 한 줄 로그
+    if (this.lastBattleResult) {
+      const r = this.lastBattleResult;
+      console.info(`[battle] outcome=${r.outcome} exp=${r.expGained} gold=${r.goldGained}`);
+      this.lastBattleResult = null;
+    }
+  }
+
+  private applySaveFile(file: SaveFile): void {
+    this.party = restoreParty(file.party);
+    // WorldState 복원
+    this.sceneCtx?.world.restore(file.world);
+    // 위치 복원 (현재는 sample 맵만 지원)
+    if (file.location.mapId === SAMPLE_MAP_ID) {
+      this.player.teleport(file.location.tileX, file.location.tileY);
+      this.player.setFacing(file.location.facing);
+      const foot = this.player.getWorldFoot();
+      this.camera.centerOn(foot.x, foot.y);
+    } else {
+      console.warn(`알 수 없는 맵 ID: ${file.location.mapId}`);
+    }
+  }
+
+  private currentLocation = (): SaveLocation => {
+    const t = this.player.getTile();
+    return {
+      mapId: SAMPLE_MAP_ID,
+      tileX: t.x,
+      tileY: t.y,
+      facing: this.player.getFacing(),
+    };
+  };
+
+  private openMenu(ctx: SceneContext): void {
+    void ctx.scenes.push(
+      new MenuScene({
+        party: this.party,
+        getLocation: this.currentLocation,
+        onLoadRequested: (slot) => {
+          this.pendingLoadSlot = slot;
+        },
+      }),
+    );
   }
 
   update(dtSec: number, ctx: SceneContext): void {
@@ -175,6 +259,12 @@ export class FieldScene extends Scene {
 
     const foot = this.player.getWorldFoot();
     this.camera.centerOn(foot.x, foot.y);
+
+    // menu 키 → 일시정지 메뉴 (이동 중이 아닐 때만)
+    if (!this.player.isMoving() && ctx.input.wasPressed('menu')) {
+      this.openMenu(ctx);
+      return;
+    }
 
     // 플레이어가 이번 프레임에 한 타일 이동을 완료 → onEnter 트리거
     const arrived = this.player.consumeJustArrived();
@@ -252,6 +342,9 @@ export class FieldScene extends Scene {
           const a = this.npcs.find((n) => n.name === name);
           a?.setFacing(facing);
         },
+        onRequestBattle: (troopId, canEscape) => {
+          this.pendingBattle = { troopId, canEscape };
+        },
         onEnd: () => {
           if (firedTrigger?.removeAfterFire) {
             this.triggers = this.triggers.filter((t) => t !== firedTrigger);
@@ -260,6 +353,33 @@ export class FieldScene extends Scene {
       }),
     );
   }
+
+  private startBattle(troopId: string, _canEscape: boolean): void {
+    const enemyTpls = troops[troopId];
+    if (!enemyTpls) {
+      console.warn(`[battle] 알 수 없는 troop: ${troopId}`);
+      return;
+    }
+    const partyTpls = partyToTemplates(this.party);
+    const battle = new BattleScene({
+      config: { party: partyTpls, enemies: enemyTpls.map((t) => ({ ...t })) },
+      onBattleStart: (partyCombatants) => {
+        // 필드에서 이어받은 현재 HP/MP를 전투 시작 시점에 주입
+        applyCurrentStats(this.party, partyCombatants);
+      },
+      onEnd: (result, partyCombatants) => {
+        applyBattleResult(this.party, partyCombatants, {
+          outcome: result.outcome,
+          expGained: result.expGained,
+          goldGained: result.goldGained,
+        });
+        this.lastBattleResult = result;
+      },
+    });
+    void (this.sceneCtx?.scenes.push(battle));
+  }
+
+  private sceneCtx: SceneContext | null = null;
 
   render(ctx: SceneContext): void {
     const { renderer, input, world } = ctx;
@@ -333,9 +453,21 @@ export class FieldScene extends Scene {
         if (gid === 0) continue;
         const def = this.map.tiles.get(gid);
         if (!def) continue;
+        // 항상 색 fill 먼저(타일 스프라이트의 투명 영역이 배경 색을 비추지 않도록)
         renderer.drawRect(tx * tw, ty * th, tw, th, def.color, {
           alpha: layer.opacity,
         });
+        if (def.tilesetId && def.src && renderer.hasTexture(def.tilesetId)) {
+          renderer.drawSprite(def.tilesetId, tx * tw, ty * th, {
+            srcX: def.src.x,
+            srcY: def.src.y,
+            srcW: def.src.w,
+            srcH: def.src.h,
+            destW: tw,
+            destH: th,
+            alpha: layer.opacity,
+          });
+        }
       }
     }
   }

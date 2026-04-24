@@ -58,6 +58,7 @@ export class EventScene extends Scene {
         this.opts.setActorFacing?.(name, facing);
       },
       requestBattle: (troopId: string, canEscape: boolean) => {
+        // 실제 push는 EventScene pop 이후 FieldScene.onResume에서 처리 (동일 update 내 중첩 push/pop 회피)
         if (this.opts.onRequestBattle) this.opts.onRequestBattle(troopId, canEscape);
         else console.info(`[event] startBattle troop=${troopId} escape=${canEscape}`);
       },

@@ -3,6 +3,7 @@ import { DialogueRunner } from '../dialogue/DialogueRunner';
 import { renderDialogueBox } from '../dialogue/DialogueBox';
 import type { DialogueScript } from '../dialogue/DialogueScript';
 import { BASE_HEIGHT, BASE_WIDTH } from '../constants';
+import { getTextSpeedMs } from '../config/Config';
 
 /**
  * 대화를 전담하는 overlay Scene. SceneManager 스택의 top에 얹혀서
@@ -25,7 +26,9 @@ export class DialogueScene extends Scene {
 
   constructor(opts: DialogueSceneOpts) {
     super();
-    this.runner = new DialogueRunner(opts.script, { charsPerSecond: opts.charsPerSecond });
+    // 명시 옵션 > 전역 config(textSpeed)
+    const cps = opts.charsPerSecond ?? 1000 / getTextSpeedMs();
+    this.runner = new DialogueRunner(opts.script, { charsPerSecond: cps });
     this.onEnd = opts.onEnd;
   }
 

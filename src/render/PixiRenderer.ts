@@ -100,8 +100,7 @@ export class PixiRenderer implements Renderer {
       tex = (await Assets.load(url)) as Texture;
     }
     if (tex.source) {
-      // HD 비-픽셀아트 에셋이므로 linear. 향후 LoadTextureOpts에 filter 옵션 추가 예정.
-      tex.source.scaleMode = 'linear';
+      tex.source.scaleMode = opts.scaleMode ?? 'linear';
     }
     this.textures.set(id, tex);
   }

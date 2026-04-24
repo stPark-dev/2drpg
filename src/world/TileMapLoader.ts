@@ -140,6 +140,8 @@ export class TileMapLoader {
           color,
           passable,
           name: override?.name ?? (tileDef.type || ts.name),
+          src: override?.src,
+          tilesetId: override?.tilesetId,
         });
       }
       // tiles 배열에 없는 gid들도 overrides로 채우기
